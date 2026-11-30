@@ -515,6 +515,17 @@ env:
 For a Redis-backed cluster, set the `*_TYPE` values to `redis` and point the
 `*_HOST`/`*_PORT` at the Redis Service instead.
 
+### Host names must be stable
+
+ioBroker assigns every instance to a host by **hostname** (`common.host`). From
+js-controller 8 on, this is the only way: an IP address in `common.host` is no
+longer matched, and on start the controller converts an instance assigned to
+one of its own IP addresses to its hostname. Give every container a fixed
+hostname (`--hostname` / Compose `hostname:`, as in the example Compose files,
+or a StatefulSet in Kubernetes). Docker's default hostname is the container ID,
+which changes when the container is recreated, so the instances would no longer
+belong to the new container.
+
 ## Kubernetes liveness / readiness probes (Req 9.7)
 
 The image checks its own health by default: a built-in watchdog runs

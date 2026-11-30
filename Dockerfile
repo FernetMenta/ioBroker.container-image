@@ -190,6 +190,16 @@ PKGJSON
 # node-gyp build scripts running as root so they can write into /opt/iobroker.
 npm install --omit=dev --loglevel error
 
+# js-controller <= 8.0.0-beta.0 runs `iobroker setup first` from its npm
+# `install` script, which lays down the `iobroker`/`iob` launchers. Later 8.x
+# builds dropped all install scripts (the controller runs `setup first` itself
+# on its first start), so the launchers would be missing here. Run the setup
+# explicitly in that case; the iobroker-data it creates is discarded below.
+if [ ! -x "${IOB_DIR}/iobroker" ]; then
+    echo "js-controller install did not run 'setup first' (no install script); running it explicitly."
+    node "${IOB_DIR}/node_modules/iobroker.js-controller/iobroker.js" setup first
+fi
+
 # Fail fast if the install did not lay down the expected artifacts: the
 # controller entry point the entrypoint execs and the `iobroker` CLI the verify
 # stage / healthcheck use.
@@ -205,8 +215,26 @@ test -x "${IOB_DIR}/iobroker"
 # check is SKIPPED when the request is not an exact version — `stable`/`latest`
 # dist-tags or an npm range (^/~/x/*, etc.) legitimately resolve to whatever npm
 # picks (the normal non-release build path), so there is nothing to assert.
+# An exact version is MAJOR.MINOR.PATCH with an optional pre-release suffix
+# (e.g. `8.0.0-beta.0`); the pre-release form must be checked too.
+is_exact=false
 case "${JS_CONTROLLER_VERSION}" in
-    *[!0-9.]* )
+    [0-9]*.[0-9]*.[0-9]* )
+        # Digits/dots plus an optional `-<prerelease>`; anything else (ranges,
+        # `||`, spaces, `^`, `~`, `x`, `*`, `>=`) is not an exact version.
+        case "${JS_CONTROLLER_VERSION%%-*}" in
+            *[!0-9.]* ) ;;
+            * )
+                case "${JS_CONTROLLER_VERSION#*-}" in
+                    *[!0-9A-Za-z.-]* ) ;;
+                    * ) is_exact=true ;;
+                esac
+                ;;
+        esac
+        ;;
+esac
+case "${is_exact}" in
+    false )
         echo "js-controller requested as '${JS_CONTROLLER_VERSION}' (dist-tag/range); skipping exact-version match check."
         ;;
     * )
@@ -304,8 +332,8 @@ RUN set -eux; \
     test "${found}" -ge 1
 
 # Drop the js-controller-initialized data directory before it is carried into
-# the Runtime_Image. Installing `iobroker.js-controller` runs a lifecycle step
-# that lays down a populated `iobroker-data/` (iobroker.json + objects.jsonl +
+# the Runtime_Image. Installing `iobroker.js-controller` runs `setup first` (its
+# npm lifecycle step, or our explicit call for 8.x builds without one), which lays down a populated `iobroker-data/` (iobroker.json + objects.jsonl +
 # states.jsonl). If that baked data reached the shipped image, runtime
 # reconciliation would observe a NON-empty Data_Volume on first boot (even for a
 # fresh named volume, which Docker seeds from the image directory) and SKIP the
