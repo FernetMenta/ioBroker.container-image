@@ -170,6 +170,22 @@ like a release build, but it publishes **only** its immutable
 alias or `latest`, so consumers of the released image never accidentally pull a
 dev build. Dev tags are also ignored by the base-refresh job.
 
+#### Pre-release js-controller versions
+
+A pre-release js-controller (e.g. `8.0.0-beta.0`) can be published as a **dev
+build only**. The `<version>` in a dev tag may carry a semver pre-release suffix
+(characters `[0-9A-Za-z.-]`), which is pinned exactly:
+
+```sh
+git tag 8.0.0-beta.0-dev-r1 && git push origin 8.0.0-beta.0-dev-r1
+# -> ghcr.io/<owner>/iobroker:8.0.0-beta.0-dev-r1  (JS_CONTROLLER_VERSION=8.0.0-beta.0)
+```
+
+Pre-release versions are never released: a `8.0.0-beta.0-r1` tag fails the
+build with an error, a `8.0.0-beta.0` signal tag does not trigger
+release-promote (and a manual run for it is refused), and they never move
+`latest` or the `<version>` alias or count as release tags in base-refresh.
+
 ### How to release
 
 You do not create release revisions directly. Instead push a plain `<version>`

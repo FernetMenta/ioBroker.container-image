@@ -37,6 +37,8 @@ on:
     tags:
       # Plain release-signal tags ONLY: 3 or 4 numeric components, NO `-r` /
       # `-dev-r` suffix (those are built by build-publish.yml, not signals).
+      # Pre-release versions (`8.0.0-beta.0`) are dev-only: `-` is not in these
+      # globs, so such tags never trigger this workflow.
       - '[0-9]+.[0-9]+.[0-9]+'
       - '[0-9]+.[0-9]+.[0-9]+.[0-9]+'
   workflow_dispatch:
@@ -83,6 +85,11 @@ jobs:
           # buildable image tag. plan-release-tags.sh reduces it to its
           # 3-component `<version>` and plans the next `<version>-r<n>` for
           # that version only.
+          # Pre-release versions are dev-only; refuse them (also on manual runs).
+          if [[ "${SIGNAL}" =~ ^[0-9]+\.[0-9]+\.[0-9]+- ]]; then
+            echo "::error title=Pre-release signal::'${SIGNAL}' is a pre-release version; pre-release versions are dev-only and are never released. Push <version>-dev-r<n> instead."
+            exit 1
+          fi
           if [[ "${{ github.event_name }}" == "push" ]]; then
             echo "Release signal tag pushed: '${SIGNAL}'."
           else

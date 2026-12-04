@@ -100,6 +100,8 @@ jobs:
         # the anchored `-r[0-9]+$` requires `-r` immediately after the version,
         # which `-dev-r<n>` does not satisfy. So a version that only has dev
         # tags is not refreshed until release-promote.yml first cuts its `-r1`.
+        # Pre-release versions (`8.0.0-beta.0-dev-r<n>`) are dev-only and never
+        # match either: the regex accepts exactly 3 numeric components.
         run: |
           set -euo pipefail
           mapfile -t versions < <(

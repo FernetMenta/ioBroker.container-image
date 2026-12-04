@@ -50,6 +50,14 @@ on:
       # moving `<version>` alias — a dev build must never move the release
       # pointers). base-refresh ignores them.
       - '[0-9]+.[0-9]+.[0-9]+-dev-r[0-9]+'
+      # Pre-release js-controller versions (e.g. `8.0.0-beta.0-dev-r1`) are
+      # DEV-only. Git globs cannot express the semver pre-release charset, so
+      # these two filters are deliberately broad (`*` = any pre-release text);
+      # the parse-tag step below validates strictly. The `-r` form is listed
+      # only so that a pre-release RELEASE tag (`8.0.0-beta.0-r1`) fails loudly
+      # there instead of being silently ignored.
+      - '[0-9]+.[0-9]+.[0-9]+-*-dev-r[0-9]+'
+      - '[0-9]+.[0-9]+.[0-9]+-*-r[0-9]+'
   pull_request:
     branches:
       - main
@@ -175,13 +183,17 @@ jobs:
             # js-controller `<version>` to pin:
             #   - release:  <version>-r<n>       (e.g. 7.2.2-r3)
             #   - dev/test: <version>-dev-r<n>   (e.g. 7.2.2-dev-r2)
+            # For dev tags `<version>` may carry a semver pre-release suffix
+            # (`8.0.0-beta.0-dev-r1`; charset [0-9A-Za-z.-]) which is pinned
+            # verbatim. Pre-release versions are dev-only: a pre-release
+            # `-r<n>` release tag is rejected below.
             # A dev tag publishes ONLY its immutable tag: it must NOT move the
             # `latest` or `<version>` release pointers, so `release_version`
             # (the moving alias) is left empty for dev and `is_dev=true` gates
             # `latest` in the publish job. The plain `<version>` release-SIGNAL
             # tag (7.2.2 / 7.2.2.1) is handled by release-promote.yml, never
             # here — it is not a buildable image tag, so reject it explicitly.
-            if [[ "$name" =~ ^([0-9]+\.[0-9]+\.[0-9]+)-dev-r[0-9]+$ ]]; then
+            if [[ "$name" =~ ^([0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?)-dev-r[0-9]+$ ]]; then
               version="${BASH_REMATCH[1]}"
               echo "release_tag=${name}" >> "$GITHUB_OUTPUT"
               # No moving alias for dev builds.
@@ -196,8 +208,11 @@ jobs:
               echo "is_dev=false" >> "$GITHUB_OUTPUT"
               echo "js_controller_version=${version}" >> "$GITHUB_OUTPUT"
               echo "Release tag '${name}' -> pin js-controller '${version}', alias '${version}', latest."
+            elif [[ "$name" =~ ^[0-9]+\.[0-9]+\.[0-9]+-[0-9A-Za-z.-]+-r[0-9]+$ ]]; then
+              echo "::error title=Pre-release release tag::Tag '$name' is a release tag for a pre-release js-controller version. Pre-release versions are dev-only; use <version>-dev-r<n> (e.g. 8.0.0-beta.0-dev-r1)."
+              exit 1
             else
-              echo "::error title=Bad tag::Tag '$name' is not a buildable image tag. Expected <version>-r<n> (e.g. 7.2.2-r3) or <version>-dev-r<n> (e.g. 7.2.2-dev-r2). Plain <version> tags are release SIGNALS handled by release-promote.yml, not built here."
+              echo "::error title=Bad tag::Tag '$name' is not a buildable image tag. Expected <version>-r<n> (e.g. 7.2.2-r3) or <version>-dev-r<n> (e.g. 7.2.2-dev-r2, 8.0.0-beta.0-dev-r1). Plain <version> tags are release SIGNALS handled by release-promote.yml, not built here."
               exit 1
             fi
           else
@@ -344,7 +359,8 @@ jobs:
           fi
           # Highest `<version>` across all `<version>-r<n>` RELEASE tags. Dev
           # tags are excluded by the anchored `-r[0-9]+$` (which `-dev-r<n>`
-          # does not match).
+          # does not match); pre-release versions are excluded because only a
+          # strict 3-numeric-component version is accepted.
           highest="$(
             git tag --list \
               | grep -E '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' \

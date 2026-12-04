@@ -10,6 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     ## [WORK IN PROGRESS]
 -->
 
+## [WORK IN PROGRESS]
+
+### Added
+
+- Pre-release js-controller versions can be published as dev images by pushing
+  e.g. `8.0.0-beta.0-dev-r1` (pinned exactly). They are dev-only: pre-release
+  `-r<n>` tags are rejected, and they never move `latest`/`<version>` or
+  trigger release-promote / base-refresh.
+
 ## [7.2.5.4] 24.11.2026
 
 ### Added
