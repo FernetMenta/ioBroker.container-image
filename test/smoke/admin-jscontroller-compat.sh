@@ -63,7 +63,7 @@ fail=""
 REPLY_OUT=""
 REPLY_RC=0
 run_scenario() {
-  local controller="$1" versions_json="$2" ranges_spec="$3"
+  local controller="$1" versions_json="$2" ranges_spec="$3" recorded_from="${4:-}"
   local WORK DATA_DIR NM_DIR LOG_DIR BIN_DIR
   WORK="$(mktemp -d)"
   DATA_DIR="${WORK}/iobroker-data"   # absent -> fresh install
@@ -71,14 +71,25 @@ run_scenario() {
   LOG_DIR="${WORK}/log"
   BIN_DIR="${WORK}/bin"
   mkdir -p "${NM_DIR}/iobroker.js-controller" "${LOG_DIR}" "${BIN_DIR}"
+  if [[ -n "${recorded_from}" ]]; then
+    # Existing data volume (not fresh) with admin recorded in the objects DB.
+    mkdir -p "${DATA_DIR}"
+    : >"${DATA_DIR}/objects.jsonl"
+  fi
   printf '{"version":"%s"}\n' "${controller}" >"${NM_DIR}/iobroker.js-controller/package.json"
 
   # Stub iobroker: observation queries print nothing; url/install succeed.
-  cat >"${BIN_DIR}/iobroker" <<'EOF'
+  cat >"${BIN_DIR}/iobroker" <<EOF
 #!/usr/bin/env bash
-case "$1 $2" in
-  "list instances") exit 0 ;;
-  "object get")     exit 0 ;;
+case "\$1 \$2" in
+  "list instances")
+    [[ -n "${recorded_from}" ]] && echo "system.adapter.admin.0 : admin : testhost - enabled"
+    exit 0 ;;
+  "object get")
+    if [[ -n "${recorded_from}" && "\$3" == "system.adapter.admin" ]]; then
+      echo '{"common":{"installedFrom":"${recorded_from}"}}'
+    fi
+    exit 0 ;;
 esac
 exit 0
 EOF
@@ -201,6 +212,45 @@ if grep -q "not starting js-controller" <<<"${REPLY_OUT}" && [[ "${REPLY_RC}" -e
 else
   printf '  FAIL did not block for admin < 8.3.25\n' >&2
   fail="${fail} [E-not-blocked]"
+fi
+# --- Scenarios F-I: recorded installedFrom on an existing data volume --------
+RANGES_8=$'8.3.25=>=7.2.5\n8.3.24=>=7.2.5\n8.3.15=>=7.2.5'
+echo "=== scenario F: controller 8, recorded iobroker.admin@8.3.15 -> >= 8.3.25 ==="
+run_scenario "8.0.0" '["8.3.15","8.3.24","8.3.25"]' "${RANGES_8}" "iobroker.admin@8.3.15"
+if grep -Eq 'admin: recorded source iobroker\.admin@8\.3\.15 is below the minimum 8\.3\.25 required with js-controller 8; installing 8\.3\.25 instead' <<<"${REPLY_OUT}" \
+  && grep -Eq 'admin-compat: installed iobroker\.admin@8\.3\.25' <<<"${REPLY_OUT}" \
+  && ! grep -q 'installing from recorded source' <<<"${REPLY_OUT}"; then
+  printf '  ok   replaced the recorded 8.3.15 pin with 8.3.25\n'
+else
+  printf '  FAIL recorded 8.3.15 pin was not replaced\n%s\n' "${REPLY_OUT}" >&2
+  fail="${fail} [F-not-replaced]"
+fi
+echo "=== scenario G: controller 8, recorded iobroker.admin@8.3.25 is kept ==="
+run_scenario "8.0.0" '["8.3.15","8.3.24","8.3.25"]' "${RANGES_8}" "iobroker.admin@8.3.25"
+if grep -q 'installing from recorded source: iobroker.admin@8.3.25' <<<"${REPLY_OUT}" \
+  && ! grep -q 'admin-compat: installed' <<<"${REPLY_OUT}"; then
+  printf '  ok   kept the recorded pin 8.3.25\n'
+else
+  printf '  FAIL recorded pin 8.3.25 was not kept\n%s\n' "${REPLY_OUT}" >&2
+  fail="${fail} [G-not-kept]"
+fi
+echo "=== scenario H: controller 7, recorded iobroker.admin@8.3.15 is unchanged ==="
+run_scenario "7.2.5" '["8.3.15","8.3.24","8.3.25"]' "${RANGES_8}" "iobroker.admin@8.3.15"
+if grep -q 'installing from recorded source: iobroker.admin@8.3.15' <<<"${REPLY_OUT}" \
+  && ! grep -q 'admin-compat: installed' <<<"${REPLY_OUT}"; then
+  printf '  ok   controller 7 left the recorded pin alone\n'
+else
+  printf '  FAIL controller 7 behavior changed\n%s\n' "${REPLY_OUT}" >&2
+  fail="${fail} [H-changed]"
+fi
+echo "=== scenario I: controller 8, recorded GitHub source is left alone ==="
+run_scenario "8.0.0" '["8.3.25"]' "${RANGES_8}" "ioBroker/ioBroker.admin"
+if grep -q 'installing from recorded source: ioBroker/ioBroker.admin' <<<"${REPLY_OUT}" \
+  && grep -q 'no determinable version' <<<"${REPLY_OUT}"; then
+  printf '  ok   left the GitHub source alone and logged it\n'
+else
+  printf '  FAIL GitHub source handling wrong\n%s\n' "${REPLY_OUT}" >&2
+  fail="${fail} [I-github]"
 fi
 echo "---"
 if [[ -n "${fail}" ]]; then

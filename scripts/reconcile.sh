@@ -1328,6 +1328,48 @@ resolve_compatible_admin_version() {
   return 1
 }
 
+# admin_recorded_source_below_min: true (rc 0) when js-controller major >= 8 and
+# the recorded admin source `iobroker.admin@<version|tag>` resolves to a version
+# below the minimum admin. A pin >= the minimum returns 1 (kept as is). A
+# URL/GitHub source whose version cannot be determined returns 1 and is logged.
+# On rc 0 it sets ADMIN_RECORDED_BELOW_SRC; the caller logs the replacement.
+admin_recorded_source_below_min() {
+  local src="$1" controller cls status val resolved
+  ADMIN_RECORDED_BELOW_SRC=""
+  [[ -n "${src}" ]] || return 1
+  controller="$(installed_jscontroller_version)"
+  [[ -n "${controller}" ]] || return 1
+  cls="$(node "${ADAPTER_COMPAT_MODULE}" recorded "${controller}" "${src}" 2>/dev/null || true)"
+  status="${cls%% *}"
+  val=""
+  [[ "${cls}" == *" "* ]] && val="${cls#* }"
+  if [[ "${status}" == "tag" ]]; then
+    if [[ "${IOB_RECONCILE_DRY_RUN}" == "true" ]]; then
+      return 1
+    fi
+    heartbeat
+    resolved="$(npm view "iobroker.admin@${val}" version 2>/dev/null | tail -n1 | awk '{print $NF}' | tr -d "'\"" || true)"
+    heartbeat
+    if [[ -z "${resolved}" ]]; then
+      log "admin-compat: could not resolve recorded admin source ${src} to a version; leaving it untouched"
+      return 1
+    fi
+    cls="$(node "${ADAPTER_COMPAT_MODULE}" recorded "${controller}" "iobroker.admin@${resolved}" 2>/dev/null || true)"
+    status="${cls%% *}"
+    val="${cls#* }"
+  fi
+  case "${status}" in
+    below)
+      ADMIN_RECORDED_BELOW_SRC="${src}"
+      return 0
+      ;;
+    unknown)
+      log "admin-compat: recorded admin source ${src} has no determinable version; leaving it untouched (js-controller ${controller} needs admin >= $(node "${ADAPTER_COMPAT_MODULE}" min "${controller}" 2>/dev/null || true))"
+      return 1
+      ;;
+  esac
+  return 1
+}
 # -- Execute the ordered actions ----------------------------------------------
 #
 # In dry-run mode we log the concrete command instead of running it, so tests
@@ -1723,11 +1765,15 @@ while IFS=$'\t' read -r action args_rest; do
           # the repo admin may be older than the required minimum. A recorded
           # url/pinned source is left alone.
           admin_compat_apply=false
+          ADMIN_RECORDED_BELOW_SRC=""
           if [[ "${adapter}" == "admin" ]]; then
             if [[ "${fresh_install}" == "true" ]]; then
               admin_compat_apply=true
             elif ! source_is_url "$(adapter_install_source admin)" \
               && [[ -n "$(node "${ADAPTER_COMPAT_MODULE}" min "$(installed_jscontroller_version)" 2>/dev/null || true)" ]]; then
+              admin_compat_apply=true
+            elif admin_recorded_source_below_min "$(adapter_install_source admin)"; then
+              # Recorded pin (or tag) resolves below the minimum for js-controller >= 8.
               admin_compat_apply=true
             fi
           fi
@@ -1740,6 +1786,10 @@ while IFS=$'\t' read -r action args_rest; do
               block_unhealthy "no compatible iobroker.admin version found for the installed js-controller ${ADMIN_COMPAT_CONTROLLER:-unknown}: the newest admin requires js-controller '${ADMIN_COMPAT_REQUIREMENT:-unknown}'${ADMIN_COMPAT_MIN:+; js-controller >= 8 also needs admin >= ${ADMIN_COMPAT_MIN}}. Bake a newer js-controller into the image or pin an older admin. (Fresh-install admin bootstrap cannot proceed.)"
             fi
             if [[ -n "${admin_pinned}" ]]; then
+              if [[ -n "${ADMIN_RECORDED_BELOW_SRC:-}" ]]; then
+                admin_jsc_ver="$(installed_jscontroller_version)"
+                log "  admin: recorded source ${ADMIN_RECORDED_BELOW_SRC} is below the minimum $(node "${ADAPTER_COMPAT_MODULE}" min "${admin_jsc_ver}" 2>/dev/null || true) required with js-controller ${admin_jsc_ver%%.*}; installing ${admin_pinned} instead"
+              fi
               log "  admin: installing compatibility-resolved version ${admin_pinned}"
               if run_install iobroker url "iobroker.admin@${admin_pinned}"; then
                 SUMMARY_INSTALL_OK+="${adapter}"$'\n'

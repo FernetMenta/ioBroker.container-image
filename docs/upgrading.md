@@ -142,6 +142,16 @@ unhealthy, as for any other admin/js-controller incompatibility. Controllers
 older than 8 are unaffected. An admin already present in `node_modules` is not
 touched; update it from the UI or with `iobroker url iobroker.admin@8.3.25`.
 
+The same applies when the data volume records admin as installed from a pinned
+source (`common.installedFrom`, for example `iobroker.admin@8.3.15` written by
+js-controller 7) and the `node_modules` volume was reset. With js-controller 8, a
+recorded admin version below 8.3.25 (a pin, or a tag such as `@latest` that
+resolves lower) is not reinstalled. The container logs
+`admin: recorded source ... is below the minimum 8.3.25 ...` and installs the
+newest compatible version instead. A recorded pin of 8.3.25 or newer is kept. A
+GitHub or URL source is left alone, and the container logs that it cannot
+determine the version.
+
 ## Back up before major upgrades
 
 js-controller runs data migrations the first time it starts against an older

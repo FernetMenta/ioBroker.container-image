@@ -4,6 +4,7 @@ import { execFileSync } from 'node:child_process';
 import {
   ADMIN_MIN_VERSION_FOR_JSC8,
   minAdminVersionFor,
+  classifyRecordedAdminSource,
   resolveCompatibleVersion,
 } from '../lib/adapter-compat.js';
 const cand = (version, controllerRange = '>=7.2.5') => ({ version, controllerRange });
@@ -50,5 +51,40 @@ describe('CLI', () => {
     const v = JSON.stringify(['8.3.15', '8.3.25', '8.3.30']);
     expect(cli('sort', v, '8.3.25')).toBe('8.3.30\n8.3.25\n');
     expect(cli('sort', v)).toBe('8.3.30\n8.3.25\n8.3.15\n');
+  });
+});
+
+describe('classifyRecordedAdminSource', () => {
+  const jsc8 = '8.0.0-beta.5-20261203-a3f6cec7d';
+  it('flags a pin below the minimum', () => {
+    expect(classifyRecordedAdminSource(jsc8, 'iobroker.admin@8.3.15')).toMatchObject({
+      status: 'below',
+      version: '8.3.15',
+      min: '8.3.25',
+    });
+  });
+  it('keeps a pin at or above the minimum', () => {
+    expect(classifyRecordedAdminSource(jsc8, 'iobroker.admin@8.3.25').status).toBe('ok');
+    expect(classifyRecordedAdminSource('8.1.0', 'iobroker.admin@9.0.0').status).toBe('ok');
+  });
+  it('reports tags for the caller to resolve', () => {
+    expect(classifyRecordedAdminSource(jsc8, 'iobroker.admin@latest')).toMatchObject({
+      status: 'tag',
+      tag: 'latest',
+    });
+  });
+  it('leaves URL/GitHub sources as unknown', () => {
+    expect(classifyRecordedAdminSource(jsc8, 'ioBroker/ioBroker.admin').status).toBe('unknown');
+    expect(classifyRecordedAdminSource(jsc8, 'https://x/y.tgz').status).toBe('unknown');
+  });
+  it('is not applicable for controller < 8, empty or bare sources', () => {
+    expect(classifyRecordedAdminSource('7.2.5', 'iobroker.admin@8.3.15').status).toBe('not-applicable');
+    expect(classifyRecordedAdminSource(jsc8, '').status).toBe('not-applicable');
+    expect(classifyRecordedAdminSource(jsc8, 'iobroker.admin').status).toBe('not-applicable');
+  });
+  it('CLI prints status and version', () => {
+    expect(cli('recorded', '8.0.0', 'iobroker.admin@8.3.15')).toBe('below 8.3.15');
+    expect(cli('recorded', '8.0.0', 'iobroker.admin@latest')).toBe('tag latest');
+    expect(cli('recorded', '7.2.5', 'iobroker.admin@8.3.15')).toBe('not-applicable');
   });
 });
