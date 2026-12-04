@@ -24,6 +24,7 @@ import {
   parseVersion,
   isCompatible,
   resolveCompatibleVersion,
+  minAdminVersionFor,
 } from '../lib/adapter-compat.js';
 
 const verNum = fc.integer({ min: 0, max: 30 });
@@ -44,6 +45,11 @@ const candidateArb = fc.record({
   controllerRange: rangeArb,
 });
 
+// Candidates below the js-controller >= 8 admin minimum are never eligible.
+const aboveMin = (p, controller) => {
+  const min = parseVersion(minAdminVersionFor(controller));
+  return min === null || compareVersions(p, min) >= 0;
+};
 describe('Property 1 & 2: resolveCompatibleVersion is sound and picks the newest compatible', () => {
   it('any returned version is compatible, and no newer compatible version exists', () => {
     fc.assert(
@@ -57,7 +63,7 @@ describe('Property 1 & 2: resolveCompatibleVersion is sound and picks the newest
             // Nothing compatible: then NO stable candidate is 'compatible'.
             for (const c of candidates) {
               const p = parseVersion(c.version);
-              if (p && p.prerelease.length === 0) {
+              if (p && p.prerelease.length === 0 && aboveMin(p, controller)) {
                 expect(isCompatible(controller, c.controllerRange)).not.toBe(
                   COMPAT_RESULTS.COMPATIBLE,
                 );
@@ -74,7 +80,7 @@ describe('Property 1 & 2: resolveCompatibleVersion is sound and picks the newest
           // the pick.
           for (const c of candidates) {
             const p = parseVersion(c.version);
-            if (!p || p.prerelease.length > 0) continue;
+            if (!p || p.prerelease.length > 0 || !aboveMin(p, controller)) continue;
             if (
               compareVersions(p, picked) > 0 &&
               isCompatible(controller, c.controllerRange) === COMPAT_RESULTS.COMPATIBLE

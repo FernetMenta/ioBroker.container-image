@@ -18,6 +18,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   e.g. `8.0.0-beta.0-dev-r1` (pinned exactly). They are dev-only: pre-release
   `-r<n>` tags are rejected, and they never move `latest`/`<version>` or
   trigger release-promote / base-refresh.
+- With js-controller 8 or newer (pre-releases included), the admin bootstrap
+  installs admin 8.3.25 or newer. Older admin versions show 0 updates, because
+  js-controller 8 moved the repository content out of `system.repositories`.
+  Applies to fresh installs and to admin reinstalled after a `node_modules`
+  volume reset. Controllers below 8 are unchanged.
 
 ## [7.2.5.4] 24.11.2026
 

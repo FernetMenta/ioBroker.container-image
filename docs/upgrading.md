@@ -117,6 +117,23 @@ Notes:
   [Node.js major upgrades and the Modules_Volume](./volumes-and-multihost.md#nodejs-major-upgrades-and-the-modules_volume)
   in the persistence guide for the full explanation.
 
+## js-controller 8 needs admin 8.3.25 or newer
+
+js-controller 8 (including `8.0.0-beta.*`) keeps the repository content in
+`system.repositories.files`; `system.repositories` no longer holds it. Admin
+older than 8.3.25 then shows 0 updates. Admin 8.3.15 and 8.3.25 declare the same
+js-controller dependency, so the normal compatibility check cannot tell them
+apart.
+
+When the installed js-controller major is 8 or higher, the admin bootstrap
+(fresh install, and re-installing a missing admin from the repository after a
+`node_modules` volume reset) installs the newest stable admin that is at least
+8.3.25 and satisfies the controller's range, even if the `stable` repository
+still lists an older one. If no such version exists the container is held
+unhealthy, as for any other admin/js-controller incompatibility. Controllers
+older than 8 are unaffected. An admin already present in `node_modules` is not
+touched; update it from the UI or with `iobroker url iobroker.admin@8.3.25`.
+
 ## Back up before major upgrades
 
 js-controller runs data migrations the first time it starts against an older

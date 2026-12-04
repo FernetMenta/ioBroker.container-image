@@ -1234,10 +1234,12 @@ admin_controller_range_for_version() {
 #
 # Globals set for the caller's diagnostics:
 #   ADMIN_COMPAT_CONTROLLER   the installed controller version observed
+#   ADMIN_COMPAT_MIN          minimum admin required by the controller (may be empty)
 #   ADMIN_COMPAT_REQUIREMENT  the newest-probed admin's controller requirement
 resolve_compatible_admin_version() {
   ADMIN_COMPAT_CONTROLLER=""
   ADMIN_COMPAT_REQUIREMENT=""
+  ADMIN_COMPAT_MIN=""
 
   local controller
   controller="$(installed_jscontroller_version)"
@@ -1249,6 +1251,12 @@ resolve_compatible_admin_version() {
     return 0
   fi
   log "admin-compat: installed js-controller version is ${controller}"
+  # js-controller >= 8 needs admin >= a minimum (see lib/adapter-compat.js
+  # ADMIN_MIN_VERSION_FOR_JSC8); empty for older controllers (unchanged behavior).
+  local min_admin
+  min_admin="$(node "${ADAPTER_COMPAT_MODULE}" min "${controller}" 2>/dev/null || true)"
+  ADMIN_COMPAT_MIN="${min_admin}"
+  [[ -z "${min_admin}" ]] || log "admin-compat: js-controller ${controller} requires admin >= ${min_admin}"
 
   if [[ "${IOB_RECONCILE_DRY_RUN}" == "true" ]]; then
     # Dry-run: do not hit the network. Log the intent and leave the install to
@@ -1268,7 +1276,11 @@ resolve_compatible_admin_version() {
     return 0
   fi
   # Parse + order newest-first (stable only) in the pure module.
-  ordered="$(node "${ADAPTER_COMPAT_MODULE}" sort "${versions_json}" 2>/dev/null || true)"
+  ordered="$(node "${ADAPTER_COMPAT_MODULE}" sort "${versions_json}" "${min_admin}" 2>/dev/null || true)"
+  if [[ -z "${ordered}" && -n "${min_admin}" ]]; then
+    log "admin-compat: no stable admin >= ${min_admin} found on npm"
+    return 1
+  fi
   if [[ -z "${ordered}" ]]; then
     log "admin-compat: no stable admin versions parsed from npm output; installing admin unpinned"
     return 0
@@ -1706,16 +1718,29 @@ while IFS=$'\t' read -r action args_rest; do
           # rather than the unpinned `iobroker install admin`. If NO compatible
           # version exists this is FATAL: block_unhealthy (never exit). This does
           # NOT touch any other adapter or a normal (non-fresh) restart.
-          if [[ "${fresh_install}" == "true" && "${adapter}" == "admin" ]]; then
+          # Also applies to a bare repo-name admin install on a non-fresh start
+          # (e.g. node_modules volume reset) when the controller is >= 8, where
+          # the repo admin may be older than the required minimum. A recorded
+          # url/pinned source is left alone.
+          admin_compat_apply=false
+          if [[ "${adapter}" == "admin" ]]; then
+            if [[ "${fresh_install}" == "true" ]]; then
+              admin_compat_apply=true
+            elif ! source_is_url "$(adapter_install_source admin)" \
+              && [[ -n "$(node "${ADAPTER_COMPAT_MODULE}" min "$(installed_jscontroller_version)" 2>/dev/null || true)" ]]; then
+              admin_compat_apply=true
+            fi
+          fi
+          if [[ "${admin_compat_apply}" == "true" ]]; then
             admin_pinned=""
             admin_rc=0
             admin_pinned="$(resolve_compatible_admin_version)" || admin_rc=$?
             if [[ "${admin_rc}" -ne 0 ]]; then
               # Resolver exhausted all candidates without a compatible version.
-              block_unhealthy "no compatible iobroker.admin version found for the installed js-controller ${ADMIN_COMPAT_CONTROLLER:-unknown}: the newest admin requires js-controller '${ADMIN_COMPAT_REQUIREMENT:-unknown}'. Bake a newer js-controller into the image or pin an older admin. (Fresh-install admin bootstrap cannot proceed.)"
+              block_unhealthy "no compatible iobroker.admin version found for the installed js-controller ${ADMIN_COMPAT_CONTROLLER:-unknown}: the newest admin requires js-controller '${ADMIN_COMPAT_REQUIREMENT:-unknown}'${ADMIN_COMPAT_MIN:+; js-controller >= 8 also needs admin >= ${ADMIN_COMPAT_MIN}}. Bake a newer js-controller into the image or pin an older admin. (Fresh-install admin bootstrap cannot proceed.)"
             fi
             if [[ -n "${admin_pinned}" ]]; then
-              log "  admin: installing compatibility-resolved version ${admin_pinned} (fresh install)"
+              log "  admin: installing compatibility-resolved version ${admin_pinned}"
               if run_install iobroker url "iobroker.admin@${admin_pinned}"; then
                 SUMMARY_INSTALL_OK+="${adapter}"$'\n'
                 summary_add_action "admin-compat: installed iobroker.admin@${admin_pinned}"

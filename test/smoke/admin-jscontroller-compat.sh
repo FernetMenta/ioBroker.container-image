@@ -184,6 +184,24 @@ if grep -Eq 'installing compatibility-resolved version' <<<"${REPLY_OUT}"; then
   fail="${fail} [C-installed-anyway]"
 fi
 
+# --- Scenario D: js-controller >= 8 needs admin >= 8.3.25 --------------------
+echo "=== scenario D: pre-release controller 8.0.0-beta.6-x needs admin >= 8.3.25 ==="
+run_scenario "8.0.0-beta.6-20261204-286012a3c" '["8.3.15","8.3.24","8.3.25"]' $'8.3.25=>=7.2.5\n8.3.24=>=7.2.5\n8.3.15=>=7.2.5'
+if grep -Eq 'admin-compat: installed iobroker\.admin@8\.3\.25' <<<"${REPLY_OUT}"; then
+  printf '  ok   installed admin 8.3.25\n'
+else
+  printf '  FAIL did not install admin 8.3.25\n%s\n' "${REPLY_OUT}" >&2
+  fail="${fail} [D-wrong-version]"
+fi
+echo "=== scenario E: controller 8.0.0 but npm only has admin < 8.3.25 (fatal) ==="
+run_scenario "8.0.0" '["8.3.15","8.3.24"]' $'8.3.24=>=7.2.5\n8.3.15=>=7.2.5'
+if grep -q "not starting js-controller" <<<"${REPLY_OUT}" && [[ "${REPLY_RC}" -eq 124 ]] \
+  && ! grep -Eq 'installing compatibility-resolved version' <<<"${REPLY_OUT}"; then
+  printf '  ok   blocked instead of installing admin < 8.3.25\n'
+else
+  printf '  FAIL did not block for admin < 8.3.25\n' >&2
+  fail="${fail} [E-not-blocked]"
+fi
 echo "---"
 if [[ -n "${fail}" ]]; then
   echo "${FAIL_PREFIX} failures:${fail}" >&2
