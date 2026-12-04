@@ -331,6 +331,16 @@ RUN set -eux; \
     echo "native-seed: stashed ${found} native module dir(s)"; \
     test "${found}" -ge 1
 
+# Record the js-controller version this image was built with, OUTSIDE the
+# node_modules path (a mounted node_modules volume hides anything inside it).
+# scripts/check-controller-version.sh compares it with the volume's copy at
+# startup and refuses to start on a mismatch.
+RUN set -eux; \
+    mkdir -p /opt/iobroker-image; \
+    node -p "require('${IOB_DIR}/node_modules/iobroker.js-controller/package.json').version" \
+        > /opt/iobroker-image/js-controller-version; \
+    test -s /opt/iobroker-image/js-controller-version; \
+    echo "image js-controller version: $(cat /opt/iobroker-image/js-controller-version)"
 # Drop the js-controller-initialized data directory before it is carried into
 # the Runtime_Image. Installing `iobroker.js-controller` runs `setup first` (its
 # npm lifecycle step, or our explicit call for 8.x builds without one), which lays down a populated `iobroker-data/` (iobroker.json + objects.jsonl +
@@ -475,6 +485,8 @@ COPY --from=build /opt/iobroker ${IOB_DIR}
 # unix-dgram) on a Node-major upgrade. See the build-stage "native-seed" step
 # and scripts/reconcile.sh -> overlay_native_seed(). (Req 8.12)
 COPY --from=build /opt/iobroker-native-seed /opt/iobroker-native-seed
+# js-controller version this image was built with (see the build-stage RUN above).
+COPY --from=build /opt/iobroker-image /opt/iobroker-image
 
 # Entrypoint pipeline scripts and their sibling `lib/` decision modules. The
 # scripts resolve their modules via `${SCRIPT_DIR}/../lib`, so the scripts/ and

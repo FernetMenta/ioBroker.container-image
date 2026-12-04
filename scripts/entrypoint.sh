@@ -206,6 +206,52 @@ eval "$(read_defaults)"
 # ---------------------------------------------------------------------------
 
 # ---------------------------------------------------------------------------
+# 3b. Do not start when a mounted node_modules volume shadows the image's
+# js-controller with a different version (upgrade OR downgrade). Opt out with
+# IOB_ALLOW_CONTROLLER_VERSION_MISMATCH=true. Runs before reconcile and exec.
+# See scripts/check-controller-version.sh and docs/upgrading.md.
+#
+# On a mismatch we do NOT exit: operators usually set a restart policy, and an
+# exit would put the container into a restart loop. Instead block_idle logs the
+# error and holds the container up, idle and UNHEALTHY (same idea as
+# block_unhealthy in reconcile.sh, which cannot be reused here because it only
+# exists once reconcile.sh runs). The healthcheck sees IOB_BLOCKED_MARKER.
+# ---------------------------------------------------------------------------
+IOB_BLOCKED_MARKER="${IOB_BLOCKED_MARKER:-/tmp/.iob-blocked}"
+IOB_BLOCKED_REMINDER_INTERVAL="${IOB_BLOCKED_REMINDER_INTERVAL:-300}"
+# A marker left by a previous run of this container (restart keeps /tmp) must not
+# outlive the condition that created it.
+rm -f -- "${IOB_BLOCKED_MARKER}" 2>/dev/null || true
+# block_idle MESSAGE: write the blocked marker, print MESSAGE now and again every
+# IOB_BLOCKED_REMINDER_INTERVAL seconds, and sleep until SIGTERM/SIGINT (tini
+# forwards them, so `docker stop` is prompt). Exits 0 on a signal so a
+# restart policy of on-failure is not triggered by a deliberate stop. Never returns otherwise.
+block_idle() {
+  local msg="$1" sleeper=""
+  printf 'js-controller version mismatch: container is idle, see logs\n' \
+    >"${IOB_BLOCKED_MARKER}" 2>/dev/null || log "could not write ${IOB_BLOCKED_MARKER} (healthcheck will report unhealthy only via status)"
+  trap '[[ -n "${sleeper}" ]] && kill "${sleeper}" 2>/dev/null; exit 0' TERM INT
+  while :; do
+    printf '%s\n' "${msg}" >&2
+    log "NOT starting js-controller. Holding the container idle and unhealthy instead of"
+    log "exiting, so a restart policy does not loop. Fix the volume (see above) and recreate"
+    log "the container. This message repeats every ${IOB_BLOCKED_REMINDER_INTERVAL}s."
+    sleep "${IOB_BLOCKED_REMINDER_INTERVAL}" &
+    sleeper=$!
+    wait "${sleeper}" || true
+  done
+}
+if check_out="$(IOBROKER_DIR="${IOBROKER_DIR}" "${SCRIPT_DIR}/check-controller-version.sh" 2>&1)"; then
+  [[ -z "${check_out}" ]] || printf '%s\n' "${check_out}" >&2
+else
+  check_rc=$?
+  if [[ "${check_rc}" -eq 1 ]]; then
+    block_idle "${check_out}"
+  fi
+  [[ -z "${check_out}" ]] || printf '%s\n' "${check_out}" >&2
+  die "js-controller version check failed (exit ${check_rc}); not starting"
+fi
+# ---------------------------------------------------------------------------
 # 4. Apply TZ / LANG and configure the timezone.
 #
 # Export the resolved values so js-controller and any child processes inherit

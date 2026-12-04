@@ -11,6 +11,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 -->
 
 ## [WORK IN PROGRESS]
+### Changed
+- The container no longer starts js-controller when a mounted `node_modules`
+  volume contains a different js-controller version than the image was built
+  with (upgrade or downgrade), instead of silently running the old controller.
+  It does not exit, so a restart policy does not cause a restart loop: it logs
+  an error naming both versions and the commands to reset the volume (repeated
+  every 5 minutes), then stays up idle and reports unhealthy. Set
+  `IOB_ALLOW_CONTROLLER_VERSION_MISMATCH=true` to start anyway (see
+  Troubleshooting-only variables). `healthcheck.sh` reports the idle state as
+  unhealthy at once with the reason. Images without a version record, empty
+  volumes and setups without a `node_modules` volume are unaffected.
 
 ### Added
 

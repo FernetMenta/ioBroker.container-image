@@ -60,6 +60,9 @@
 #   IOB_RECONCILE_HEARTBEAT path to the reconcile liveness heartbeat advanced by
 #                         scripts/reconcile.sh (default
 #                         $IOB_ROOT/iobroker-data/.iob-reconcile-heartbeat)
+#   IOB_BLOCKED_MARKER    path of the marker the entrypoint writes while it holds
+#                         the container idle after refusing to start (default
+#                         /tmp/.iob-blocked); when present the check exits 1 at once
 #   IOB_STATUS_CMD        the status command to run (default "iobroker status");
 #                         word-split, so it may include arguments
 #   IOB_CHECK_TIMEOUT     per-check timeout in seconds (default 30; Req 9.1)
@@ -93,6 +96,7 @@ IOB_START_MARKER="${IOB_START_MARKER:-${IOB_DATA_DIR}/.iob-started}"
 IOB_RECONCILE_MARKER="${IOB_RECONCILE_MARKER:-${IOB_DATA_DIR}/.iob-reconciling}"
 IOB_RECONCILE_HEARTBEAT="${IOB_RECONCILE_HEARTBEAT:-${IOB_DATA_DIR}/.iob-reconcile-heartbeat}"
 IOB_STATUS_CMD="${IOB_STATUS_CMD:-iobroker status}"
+IOB_BLOCKED_MARKER="${IOB_BLOCKED_MARKER:-/tmp/.iob-blocked}"
 IOB_CHECK_TIMEOUT="${IOB_CHECK_TIMEOUT:-30}"
 
 # Messagebox self-probe knobs (issue #3524). Enabled by default; disabling reverts
@@ -127,6 +131,16 @@ IOB_HC_DOCKER_TIMEOUT="${IOB_HC_DOCKER_TIMEOUT:-30}"
 IOB_HC_PROBE_SAFETY_MARGIN="${IOB_HC_PROBE_SAFETY_MARGIN:-3}"
 
 log() { echo "healthcheck: $*" >&2; }
+# ---------------------------------------------------------------------------
+# 0. Blocked start: the entrypoint refused to start js-controller (version
+# mismatch between the image and the node_modules volume) and is holding the
+# container idle instead of exiting. Report unhealthy right away, with the
+# reason, and skip the grace windows: nothing is starting up.
+# ---------------------------------------------------------------------------
+if [[ -f "${IOB_BLOCKED_MARKER}" ]]; then
+  log "UNHEALTHY: startup blocked: $(head -n 1 -- "${IOB_BLOCKED_MARKER}" 2>/dev/null || true) (see container logs)"
+  exit 1
+fi
 
 # ---------------------------------------------------------------------------
 # 1. Run the Js_Controller status command with a 30s per-check timeout.

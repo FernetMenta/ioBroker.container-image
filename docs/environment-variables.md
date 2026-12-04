@@ -247,6 +247,7 @@ fault.
 | `IOB_LIST_TIMEOUT`             | `120`                                                                                 | `0`–… (seconds)              | Maximum time an `iobroker` observation query (`list instances` and the per-adapter `object get` that reads `installedFrom`) may run before it is aborted. If the query fails or times out, the install-failure policy fails safe — see [Adapter install failure policy](#adapter-install-failure-policy). `0` disables the timeout.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 | `IOB_PKG_WATCH_INTERVAL`       | `10`                                                                                  | `0`–… (seconds)              | Poll interval for the background watcher that keeps the `package.json` snapshot on the `node_modules` volume current (it copies `package.json` to the snapshot whenever its content changes, so an adapter installed via admin survives a later recreate). `0` disables the watcher entirely — do this only if you have a reason to stop snapshotting `package.json`; the recreate-prune protection then relies solely on the last snapshot restored at start. See [package.json persistence](#packagejson-persistence-across-recreate).                                                                                                                                                                                                                                                                     |
 | `IOB_HEAL_NODE_MODULES`        | `true`                                                                                | `true` \| `false`            | Whether startup runs one `npm install` (after restoring `package.json`, before js-controller) to rebuild any missing hoisted dependency in `node_modules` — the self-heal that clears `Cannot find module '<dep>'` after a tree was left incomplete. Set `false` to skip it (faster start, but a damaged tree is not repaired). See [package.json persistence](#packagejson-persistence-across-recreate).                                                                                                                                                                                                                                                                                                                                                                                                    |
+| `IOB_ALLOW_CONTROLLER_VERSION_MISMATCH` | unset (`false`) | `true` \| `false` | Start even though the js-controller in the mounted `node_modules` volume differs from the one the image was built with. By default js-controller is not started in that case: the container logs an error and stays up idle and unhealthy (no exit, so no restart loop). **Do not set this for normal operation**; reset the volume instead. See [js-controller version mismatch](#js-controller-version-mismatch-container-stays-idle). |
 | `IOB_HEAL_TIMEOUT`             | `1800`                                                                                | `0`–… (seconds)              | Maximum time the self-heal `npm install` may run before it is aborted (and startup continues anyway). `0` disables the timeout. Raise it only if a legitimately large first-time heal on a very slow link exceeds the default.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
 | `IOB_NODE_OPTIONS`             | `--scavenger-max-new-space-capacity-mb=8` **on Node 24 only** (empty on other majors) | space-separated `node` flags | V8/`node` command-line flags passed to the js-controller `node` process. The default pins V8's new-space (scavenger) capacity to the pre-Node-24 size to work around a memory-usage regression in Node 24 ([nodejs/node#61967](https://github.com/nodejs/node/issues/61967)) that inflates RSS for a Buffer-heavy workload. This flag exists only on Node 24's V8 (introduced in V8 13.6, removed in V8 14.1+), so it is defaulted **only when the running Node major is 24** and left empty otherwise — passing it on Node 26+ would make `node` exit with an unknown-flag error. See [Node 24 memory workaround](#node-24-memory-workaround) below. Set to an empty string to pass no extra flags, or override with your own space-separated flags (an explicit value is used verbatim on any Node major). |
 | `IOB_USE_JEMALLOC`             | `true`                                                                                | `true` \| `false`            | Whether to `LD_PRELOAD` the jemalloc allocator (`libjemalloc.so.2`, shipped in the image) into the js-controller `node` process and its adapter children. jemalloc returns freed memory to the OS far more aggressively than glibc's default `malloc`, which flattens the slow RSS creep a long-running controller otherwise shows. Opt **out** with `false` to use glibc `malloc`. See [Allocator memory retention](#allocator-memory-retention) below.                                                                                                                                                                                                                                                                                                                                                     |
@@ -259,6 +260,46 @@ fault.
 | `IOB_WATCHDOG_KILL_GRACE`      | `15`                                                                                  | `1`–… (seconds)              | Seconds the watchdog waits for js-controller to exit after its `SIGTERM` before escalating to a single `SIGKILL` (for example when the event loop is hung). A non-integer or `< 1` value falls back to `15`. See [Container health](#container-health) below.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `IOB_WATCHDOG_LOG_FILE`        | `${IOB_LOG_DIR:-/opt/iobroker/log}/health-watchdog.log`                               | any writable path            | Dedicated, restart-surviving log file for watchdog **issues**. On start the watchdog writes a one-time `started` note; thereafter it appends only problems — unhealthy cycles (with the healthcheck's own reason) and the restart decision/escalation. Healthy cycles are **not** logged at all (no heartbeat), so the file stays quiet and its contents after a restart tell you exactly why. Lives in the bind-mounted log volume so it outlives the pod restart it records. Issue lines also go to stderr/journald. If the path is not writable the watchdog logs to stderr only. See [Container health](#container-health) below.                                                                                                                                                                        |
 
+### js-controller version mismatch (container stays idle)
+**Symptom.** The container is running but idle: js-controller and admin never
+start, the container is reported unhealthy, and `docker logs` shows this
+(repeated every 5 minutes):
+```
+entrypoint: ERROR: js-controller version mismatch, not starting.
+entrypoint:   image was built with js-controller 8.0.0
+entrypoint:   node_modules volume contains    7.0.7
+```
+The container deliberately does not exit. With a restart policy, an exit would
+restart it into the same error over and over. Instead it stays up and idle
+(nothing after this check runs, no reconcile, no adapters), handles `SIGTERM`
+so `docker stop` is immediate, and `healthcheck.sh` fails at once with
+`startup blocked: js-controller version mismatch`. `docker ps` shows it as
+`unhealthy` where a healthcheck is configured.
+
+**Cause.** You mounted the optional `node_modules` volume
+(`/opt/iobroker/node_modules`). It hides the image's own js-controller, so after
+pulling a different image the volume still holds the old (or newer) version. The
+check compares the volume's `iobroker.js-controller` version with the version
+recorded in the image, and any difference counts, downgrades included.
+**Fix.** Remove the `node_modules` volume so it is recreated from the image. The
+`iobroker-data` volume is not touched:
+```bash
+docker compose down
+docker volume ls                 # find the volume mounted at /opt/iobroker/node_modules
+docker volume rm <node_modules volume>   # may have a compose-project prefix
+docker compose up -d
+# Podman: podman compose down / podman volume ls / podman volume rm <volume>
+```
+**Opt-out.** `IOB_ALLOW_CONTROLLER_VERSION_MISMATCH=true` logs a loud warning and
+starts with the js-controller from the volume. Use it only when you want exactly
+that, for example to test a pinned older controller against a newer image. Do
+**not** use it to get past the error after an upgrade: you would keep running the
+old js-controller and miss the fixes of the new image. Any value other than
+`true` or `false` (case-insensitive) stops the container with an error (exit 1).
+The check is skipped (the container starts normally) when there is no
+`node_modules` volume, when the volume is still empty (it is seeded from the
+image), when the image has no version record (images built before this check
+existed), and, with a warning, when the volume's `package.json` cannot be read.
 ### package.json persistence across recreate
 
 `node_modules` is a persistent volume, but `/opt/iobroker/package.json` lives in

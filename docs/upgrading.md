@@ -84,15 +84,19 @@ optional `node_modules` volume (`/opt/iobroker/node_modules`), there is one
 extra step at upgrade time.
 
 That volume holds a copy of js-controller and the adapter code. Because it is
-mounted over the image's own copy, the container keeps using the **old**
-js-controller from the volume even after you pull a new image — so the upgrade
-appears to do nothing to the controller version.
-
-To pick up the new js-controller, **delete and recreate that named volume
-before starting the new image**. With the volume gone, the container recreates
-it and fills it from the new image on startup (this needs internet so adapters
-can be reinstalled), and your `iobroker-data` stays untouched:
-
+mounted over the image's own copy, it would hide the new js-controller that
+comes with a new image. To stop that from going unnoticed, the container
+**does not start js-controller** when the js-controller version in the volume
+differs from the version the image was built with (upgrade or downgrade). It
+logs an error naming both versions and the commands below, instead of silently
+running the old controller. The container does not exit: it stays up, idle and
+reported unhealthy, so a restart policy (`restart: unless-stopped`, `always`,
+`on-failure`) does not put it into a restart loop. The error is repeated in the
+log every 5 minutes. `docker stop` still stops it right away.
+To fix it, **delete and recreate that named volume before starting the new
+image**. With the volume gone, the container recreates it and fills it from the
+new image on startup (this needs internet so adapters can be reinstalled), and
+your `iobroker-data` stays untouched:
 ```bash
 docker compose down
 # remove the named node_modules volume (it is recreated empty on next start):
@@ -104,6 +108,10 @@ The volume name is whatever you mapped to `/opt/iobroker/node_modules` — it ma
 be prefixed by your Compose project (e.g. `iobroker_node_modules`). List volumes
 with `docker volume ls` to confirm the exact name. On Podman substitute
 `podman volume rm node_modules` / `podman volume ls`.
+If you deliberately want to keep the volume's js-controller (for example to test
+a pinned older version), see
+[js-controller version mismatch](./environment-variables.md#js-controller-version-mismatch-container-stays-idle)
+for the opt-out `IOB_ALLOW_CONTROLLER_VERSION_MISMATCH=true`.
 
 Notes:
 
