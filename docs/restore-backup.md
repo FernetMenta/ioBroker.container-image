@@ -138,7 +138,7 @@ podman run ... \
 `podman kube play` does not accept a secret created with `podman secret create`
 as a volume source. The Kubernetes `Secret` must be defined in the YAML you play.
 Put it in a **separate file**, so the pod YAML can stay in version control, and
-list both files in the unit (`Yaml=` can be repeated):
+list both files in the unit (the Podman documentation says `Yaml=` can be repeated, but see the note below):
 
 ```ini
 # ~/.config/containers/systemd/iobroker.kube
@@ -156,6 +156,26 @@ metadata:
 stringData:
   password: <your-backup-password>
 ```
+
+> **Older Quadlet versions keep only the last `Yaml=` line.** The pod YAML is then
+> dropped and the service starts the wrong thing. If that happens on your system,
+> use a single `Yaml=` line and put the `Secret` into the same file as the pod,
+> as a second YAML document separated by `---`. The password is then stored in
+> that file, so keep it out of version control (or `chmod 600` it).
+>
+> ```yaml
+> # iobroker-kube.yaml
+> apiVersion: v1
+> kind: Secret
+> metadata:
+>   name: iob-backup-password
+> stringData:
+>   password: <your-backup-password>
+> ---
+> apiVersion: v1
+> kind: Pod
+> # ... the pod as below
+> ```
 
 In the pod YAML, mount the Secret and point the variable at the file. The key
 `password` becomes the file `password` inside the mount directory:
@@ -192,8 +212,8 @@ readable for uid 1000. If the container runs as uid 0 (rootless Podman with
 not supported by `podman kube play`; use `runAsGroup` and `defaultMode` instead.
 
 The password is only needed for the restore. After a successful restore, remove
-the `Yaml=` line for the secret file, the volume and the variable from the pod
-YAML, and restart the unit.
+the secret (its `Yaml=` line and file, or its document in the single file), the
+volume and the variable from the pod YAML, and restart the unit.
 
 **Docker (Compose/Swarm):** declare a `secrets:` entry; it mounts at
 `/run/secrets/<name>`. Set `IOB_BACKUP_PASSWORD_FILE` to that path.
