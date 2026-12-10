@@ -10,12 +10,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     ## [WORK IN PROGRESS]
 -->
 
-## [WORK IN PROGRESS]
+## [8.0.0.0] 10.12.2026
+
 ### Fixed
 - With js-controller 8, a missing admin recorded as installed from a pinned
   source below 8.3.25 (for example `iobroker.admin@8.3.15` after upgrading from
   7.x and resetting the `node_modules` volume) is no longer reinstalled at that
   old version; the newest compatible admin >= 8.3.25 is installed instead.
+  
 ### Changed
 - The container no longer starts js-controller when a mounted `node_modules`
   volume contains a different js-controller version than the image was built
