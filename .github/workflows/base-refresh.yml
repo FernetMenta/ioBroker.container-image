@@ -8,9 +8,10 @@
 # rebuilds and republishes.
 #
 # What it does, on a cron schedule (and on demand via workflow_dispatch):
-#   1. Take the LATEST 2 distinct js-controller `<version>`s across all existing
-#      `<version>-r<n>` git tags (e.g. 7.2.2 and 7.1.3). Only the two newest are
-#      maintained; older versions are left frozen.
+#   1. Take the latest version of each of the 2 newest major.minor lines across
+#      all existing `<version>-r<n>` git tags (e.g. 7.2.5 and 7.1.3; 7.2.2 is
+#      skipped because 7.2.5 is newer in the same minor). Everything else is
+#      left frozen.
 #   2. For each, find the highest existing revision (e.g. 7.2.2-r5) and ask
 #      build/scripts/check-base-refresh.sh whether the base image that revision was
 #      built on is now NEWER than the published image. The base image is read
@@ -63,7 +64,7 @@ env:
 
 jobs:
   base-refresh:
-    name: Refresh latest 2 versions on newer base image
+    name: Refresh latest 2 minor lines on newer base image
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,8 +96,9 @@ jobs:
       - name: Determine the latest 2 versions
         id: versions
         # Collect every `<version>-r<n>` RELEASE tag, reduce to distinct
-        # `<version>`s, sort newest-first (semver-aware via `sort -V`), and keep
-        # the top 2. Dev tags (`<version>-dev-r<n>`) are deliberately EXCLUDED:
+        # `<version>`s, keep only the highest patch of each major.minor line
+        # (7.2.2 and 7.2.5 -> 7.2.5), sort (semver-aware via `sort -V`), and
+        # keep the newest 2 such lines. Dev tags (`<version>-dev-r<n>`) are deliberately EXCLUDED:
         # the anchored `-r[0-9]+$` requires `-r` immediately after the version,
         # which `-dev-r<n>` does not satisfy. So a version that only has dev
         # tags is not refreshed until release-promote.yml first cuts its `-r1`.
@@ -109,6 +111,8 @@ jobs:
               | grep -E '^[0-9]+\.[0-9]+\.[0-9]+-r[0-9]+$' \
               | sed -E 's/-r[0-9]+$//' \
               | sort -u -V \
+              | awk -F. '{ latest[$1 "." $2] = $0 } END { for (k in latest) print latest[k] }' \
+              | sort -V \
               | tail -n 2
           )
           if [[ ${#versions[@]} -eq 0 ]]; then

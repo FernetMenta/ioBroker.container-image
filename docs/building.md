@@ -282,10 +282,12 @@ The base image (`node:<major>-<codename>-slim`) is rebuilt upstream for security
 patches **without** the js-controller version changing. When that happens, a
 published `<version>-r<n>` silently falls behind its own base. A scheduled
 workflow (`.github/workflows/base-refresh.yml`) keeps the **latest 2**
-js-controller versions current:
+js-controller minor lines current:
 
-1. It collects the latest two distinct `<version>`s from the existing
-   `<version>-r<n>` **release** tags (e.g. `7.2.2` and `7.1.3`). Dev-only
+1. It takes the highest `<version>` of each major.minor line from the existing
+   `<version>-r<n>` **release** tags and keeps the two newest lines (e.g.
+   `7.2.5` and `7.1.3`; `7.2.2` is skipped because `7.2.5` is in the same
+   minor). Dev-only
    versions (those with just `<version>-dev-r<n>` tags) and older versions are
    left frozen — a version is refreshed only after `release-promote.yml` has
    cut its first `-r1`.
