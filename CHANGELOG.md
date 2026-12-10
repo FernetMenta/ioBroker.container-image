@@ -10,13 +10,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     ## [WORK IN PROGRESS]
 -->
 
-## [WORK IN PROGRESS]
+## [8.0.0.1] 10.12.2026
+
 ### Added
 - Encrypted backups (`*.tar.gz.enc`, from `iobroker backup --encrypt`, js-controller
   commit 86bf118) can be restored through the `restore/` folder. The password comes
   from a file named by the new `IOB_BACKUP_PASSWORD_FILE` (use a Podman or
   Kubernetes secret). An encrypted backup without a readable, non-empty password
   file stops the start with a clear error. See `docs/restore-backup.md`.
+
 ## [8.0.0.0] 10.12.2026
 
 ### Fixed
