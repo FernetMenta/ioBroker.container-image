@@ -43,7 +43,8 @@
 #
 # A backup file is recognized by ioBroker's own naming convention — a
 # `.tar.gz` archive (the format `iobroker backup` produces, e.g.
-# `2015_02_10-17_49_45_backupIoBroker.tar.gz`). Any single regular file in the
+# `2015_02_10-17_49_45_backupIoBroker.tar.gz`) or its encrypted form
+# `.tar.gz.enc` (`iobroker backup --encrypt`; see IOB_BACKUP_PASSWORD_FILE). Any single regular file in the
 # folder is accepted and handed to the CLI, but non-archive files are ignored
 # when counting so a stray `.gitkeep`/`README` next to the backup does not make
 # the folder look ambiguous.
@@ -59,11 +60,17 @@
 #   IOB_RESTORE_LOG   restore log file      (default $IOB_LOG_DIR/restore.log)
 #   IOB_CLI           iobroker CLI path     (default $IOB_ROOT/iobroker)
 #   IOB_RESTORE_DRY_RUN  when "true", log the restore command instead of running it
+#   IOB_BACKUP_PASSWORD_FILE  path to a file holding the password of an ENCRYPTED
+#                     backup (`*.tar.gz.enc`, from `iobroker backup --encrypt`).
+#                     Meant for container secrets (Podman `--secret`, Kubernetes
+#                     Secret volume). Required only when the backup is encrypted;
+#                     it is handed to the CLI as `--password-file`, so the password
+#                     itself never enters an environment variable or the log.
 #
 # Exit codes:
 #   0  nothing to restore, or a restore completed successfully
 #   1  ambiguous restore folder (more than one backup file), the restore command
-#      failed, or a required precondition (readable folder, usable CLI) was not met
+#      failed, an encrypted backup without a usable IOB_BACKUP_PASSWORD_FILE, or a required precondition (readable folder, usable CLI) was not met
 set -euo pipefail
 
 IOB_ROOT="${IOB_ROOT:-/opt/iobroker}"
@@ -73,6 +80,7 @@ IOB_RESTORE_DIR="${IOB_RESTORE_DIR:-${IOB_DATA_DIR}/restore}"
 IOB_RESTORE_LOG="${IOB_RESTORE_LOG:-${IOB_LOG_DIR}/restore.log}"
 IOB_CLI="${IOB_CLI:-${IOB_ROOT}/iobroker}"
 IOB_RESTORE_DRY_RUN="${IOB_RESTORE_DRY_RUN:-false}"
+IOB_BACKUP_PASSWORD_FILE="${IOB_BACKUP_PASSWORD_FILE:-}"
 
 # --- Logging -----------------------------------------------------------------
 # Every line goes to the container's stderr (visible via `docker logs`) AND, when
@@ -108,12 +116,12 @@ die() {
 }
 
 # is_backup_file: recognize an ioBroker backup archive by extension. `iobroker
-# backup` always writes a gzip tarball; we accept the common archive suffixes so
+# backup` writes a gzip tarball (`.enc` appended when encrypted); we accept the common archive suffixes so
 # a stray non-archive file (README, .gitkeep) next to the backup is ignored when
 # counting candidates.
 is_backup_file() {
   case "$1" in
-    *.tar.gz | *.tgz) return 0 ;;
+    *.tar.gz | *.tgz | *.tar.gz.enc) return 0 ;;
     *) return 1 ;;
   esac
 }
@@ -162,7 +170,7 @@ fi
 
 # No recognizable backup archive among the files present: refuse to guess.
 if [[ ${#candidates[@]} -eq 0 ]]; then
-  die "restore folder ${IOB_RESTORE_DIR} contains file(s) but no ioBroker backup archive (*.tar.gz / *.tgz); place exactly one backup file and recreate the container"
+  die "restore folder ${IOB_RESTORE_DIR} contains file(s) but no ioBroker backup archive (*.tar.gz / *.tgz / *.tar.gz.enc); place exactly one backup file and recreate the container"
 fi
 
 # More than one backup archive: ambiguous. We will NOT pick one for the operator.
@@ -190,8 +198,29 @@ if [[ ! -x "${IOB_CLI}" ]]; then
   IOB_CLI="$(command -v iobroker)"
 fi
 
+# Restore arguments. An encrypted backup (`*.enc`) needs its password; it comes
+# from the file named by IOB_BACKUP_PASSWORD_FILE (a container secret) and is
+# passed as `--password-file`, so the password is never put on the command line,
+# in the environment or in the log. Fail fast here: without a password the CLI
+# would try to prompt, which cannot work on a headless start.
+restore_args=(restore "${BACKUP_FILE}" --yes)
+if [[ "${BACKUP_FILE}" == *.enc ]]; then
+  if [[ -z "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
+    die "${BACKUP_FILE##*/} is an encrypted backup but IOB_BACKUP_PASSWORD_FILE is not set; mount the password as a secret file and set IOB_BACKUP_PASSWORD_FILE to its path"
+  fi
+  if [[ ! -f "${IOB_BACKUP_PASSWORD_FILE}" || ! -r "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
+    die "IOB_BACKUP_PASSWORD_FILE=${IOB_BACKUP_PASSWORD_FILE} is not a readable file (the container user must be able to read the secret)"
+  fi
+  if [[ ! -s "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
+    die "IOB_BACKUP_PASSWORD_FILE=${IOB_BACKUP_PASSWORD_FILE} is empty"
+  fi
+  restore_args+=(--password-file "${IOB_BACKUP_PASSWORD_FILE}")
+  log "backup is encrypted; using the password from ${IOB_BACKUP_PASSWORD_FILE}"
+elif [[ -n "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
+  log "note: IOB_BACKUP_PASSWORD_FILE is set but the backup is not encrypted; ignoring it"
+fi
 if [[ "${IOB_RESTORE_DRY_RUN}" == "true" ]]; then
-  log "[dry-run] (cd ${IOB_ROOT} && ${IOB_CLI} restore ${BACKUP_FILE} --yes)"
+  log "[dry-run] (cd ${IOB_ROOT} && ${IOB_CLI} ${restore_args[*]})"
   log "[dry-run] would remove ${IOB_RESTORE_DIR} on success"
   exit 0
 fi
@@ -214,12 +243,12 @@ if [[ "${LOG_FILE_OK}" == "true" ]]; then
   # capture and act on it. Appending `|| true` instead would run a second command
   # and clobber PIPESTATUS, masking the real exit code.
   set +e
-  ( cd -- "${IOB_ROOT}" && "${IOB_CLI}" restore "${BACKUP_FILE}" --yes ) \
+  ( cd -- "${IOB_ROOT}" && "${IOB_CLI}" "${restore_args[@]}" ) \
     2>&1 | tee -a "${IOB_RESTORE_LOG}" >&2
   restore_rc="${PIPESTATUS[0]}"
   set -e
 else
-  ( cd -- "${IOB_ROOT}" && "${IOB_CLI}" restore "${BACKUP_FILE}" --yes ) >&2 || restore_rc=$?
+  ( cd -- "${IOB_ROOT}" && "${IOB_CLI}" "${restore_args[@]}" ) >&2 || restore_rc=$?
 fi
 
 if [[ "${restore_rc}" -ne 0 ]]; then

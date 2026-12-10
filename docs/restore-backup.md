@@ -111,6 +111,93 @@ startup (database configuration, adapter reconciliation, then js-controller). On
 a fresh container the adapters recorded in the backup are installed by the
 normal reconciliation step after the restore.
 
+## Encrypted backups
+`iobroker backup --encrypt` writes `<name>_backupiobroker.tar.gz.enc`. Put that
+file into `restore/` like any other backup and give the container the password
+as a **file**: set `IOB_BACKUP_PASSWORD_FILE` to the path of a secret file. The
+image passes it to `iobroker restore --password-file`; the password is never put
+in an environment variable, on a command line or in the log. A trailing line
+break in the file is ignored.
+
+If the backup is encrypted and the variable is unset, or the file is missing,
+unreadable or empty, the container refuses to start and leaves `restore/` in
+place. The file must be readable by the container user (see Ownership above).
+Backups encrypted with a public key (`iobroker backup keygen`) are not supported
+by this variable.
+
+**Podman**
+```bash
+printf '%s' '<your-backup-password>' | podman secret create iob_backup_password -
+podman run ... \
+  --secret iob_backup_password,type=mount,target=iob_backup_password \
+  -e IOB_BACKUP_PASSWORD_FILE=/run/secrets/iob_backup_password ...
+```
+
+**Podman `kube play` started by a Quadlet** (a `.kube` unit)
+
+`podman kube play` does not accept a secret created with `podman secret create`
+as a volume source. The Kubernetes `Secret` must be defined in the YAML you play.
+Put it in a **separate file**, so the pod YAML can stay in version control, and
+list both files in the unit (`Yaml=` can be repeated):
+
+```ini
+# ~/.config/containers/systemd/iobroker.kube
+[Kube]
+Yaml=/home/rainer/progs/iobroker/podman/iobroker-kube.yaml
+Yaml=/home/rainer/progs/iobroker/podman/iobroker-backup-secret.yaml
+```
+
+```yaml
+# iobroker-backup-secret.yaml  (chmod 600, keep out of version control)
+apiVersion: v1
+kind: Secret
+metadata:
+  name: iob-backup-password
+stringData:
+  password: <your-backup-password>
+```
+
+In the pod YAML, mount the Secret and point the variable at the file. The key
+`password` becomes the file `password` inside the mount directory:
+
+```yaml
+# iobroker-kube.yaml (excerpt)
+spec:
+  containers:
+    - name: iobroker
+      securityContext:
+        runAsUser: 1000
+        runAsGroup: 0
+      env:
+        - name: IOB_BACKUP_PASSWORD_FILE
+          value: /run/secrets/backup/password
+      volumeMounts:
+        - name: backup-password
+          mountPath: /run/secrets/backup
+          readOnly: true
+  volumes:
+    - name: backup-password
+      secret:
+        secretName: iob-backup-password
+        defaultMode: 0440
+```
+
+The environment variable is set in the pod YAML, so the `.kube` unit needs no
+`Environment=` line. `podman kube play` creates the Podman secret from the
+`Secret` document, applies `defaultMode`, and removes the secret again on
+`kube down` (when the unit stops). The mounted file is owned by `0:0` inside the
+container, so `defaultMode: 0440` together with `runAsGroup: 0` makes it
+readable for uid 1000. If the container runs as uid 0 (rootless Podman with
+`--user 0:0`, see above) it is readable either way. `securityContext.fsGroup` is
+not supported by `podman kube play`; use `runAsGroup` and `defaultMode` instead.
+
+The password is only needed for the restore. After a successful restore, remove
+the `Yaml=` line for the secret file, the volume and the variable from the pod
+YAML, and restart the unit.
+
+**Docker (Compose/Swarm):** declare a `secrets:` entry; it mounts at
+`/run/secrets/<name>`. Set `IOB_BACKUP_PASSWORD_FILE` to that path.
+
 ## Restoring onto a fresh system
 
 To bring an existing installation up on a new container or host:
@@ -128,7 +215,7 @@ internet access for the adapter downloads).
 ## Rules and behavior
 
 - **Exactly one backup file.** If the `restore/` folder holds more than one
-  backup archive (`*.tar.gz` / `*.tgz`), the container will not guess — it logs
+  backup archive (`*.tar.gz` / `*.tgz` / `*.tar.gz.enc`), the container will not guess — it logs
   the candidates, leaves the folder untouched, and refuses to start. Remove the
   extras and recreate.
 - **One-shot.** On a successful restore the `restore/` folder is deleted, so a
