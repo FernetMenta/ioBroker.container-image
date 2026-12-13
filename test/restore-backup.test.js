@@ -1,6 +1,7 @@
 // Tests for scripts/restore-backup.sh: encrypted backups (*.tar.gz.enc) are
-// restored with the password from IOB_BACKUP_PASSWORD_FILE (passed to the CLI
-// as --password-file) and refuse to start without a usable password file.
+// restored with the private key of IOB_BACKUP_KEY_FILE (--key-file) or the
+// password of IOB_BACKUP_PASSWORD_FILE (--password-file); the key wins, and the
+// start is refused without a usable secret file.
 import { describe, it, expect, beforeEach, afterEach } from 'vitest';
 import { spawnSync } from 'node:child_process';
 import { mkdtempSync, mkdirSync, writeFileSync, rmSync, readFileSync, existsSync, chmodSync } from 'node:fs';
@@ -57,7 +58,7 @@ describe('restore-backup.sh encrypted backups', () => {
     stage('a_backupiobroker.tar.gz.enc');
     const r = run();
     expect(r.code).toBe(1);
-    expect(r.err).toContain('IOB_BACKUP_PASSWORD_FILE is not set');
+    expect(r.err).toContain('neither IOB_BACKUP_KEY_FILE');
     expect(existsSync(restoreDir)).toBe(true);
     expect(existsSync(argsFile)).toBe(false);
   });
@@ -79,5 +80,38 @@ describe('restore-backup.sh encrypted backups', () => {
     const r = run({ IOB_BACKUP_PASSWORD_FILE: password() });
     expect(r.code).toBe(0);
     expect(readFileSync(argsFile, 'utf8')).not.toContain('--password-file');
+  });
+  it('restores with --key-file for a backup encrypted with a public key', () => {
+    stage('a_backupiobroker.tar.gz.enc');
+    const key = password('-----BEGIN PRIVATE KEY-----\nabc\n-----END PRIVATE KEY-----\n');
+    const r = run({ IOB_BACKUP_KEY_FILE: key });
+    expect(r.code).toBe(0);
+    const args = readFileSync(argsFile, 'utf8').split('\n');
+    expect(args).toEqual(expect.arrayContaining(['--key-file', key]));
+    expect(args).not.toContain('--password-file');
+    expect(r.err).not.toContain('abc');
+  });
+  it('prefers the private key over the password file', () => {
+    stage('a_backupiobroker.tar.gz.enc');
+    const key = password('PEM\n');
+    const pw = join(dir, 'pw2');
+    writeFileSync(pw, 'secret\n');
+    const r = run({ IOB_BACKUP_KEY_FILE: key, IOB_BACKUP_PASSWORD_FILE: pw });
+    expect(r.code).toBe(0);
+    const args = readFileSync(argsFile, 'utf8').split('\n');
+    expect(args).toContain('--key-file');
+    expect(args).not.toContain('--password-file');
+    expect(r.err).toContain('private key takes precedence');
+  });
+  it('fails when the key file is missing or empty', () => {
+    stage('a_backupiobroker.tar.gz.enc');
+    const missing = run({ IOB_BACKUP_KEY_FILE: join(dir, 'nope') });
+    expect(missing.code).toBe(1);
+    expect(missing.err).toContain('IOB_BACKUP_KEY_FILE');
+    expect(missing.err).toContain('not a readable file');
+    const empty = run({ IOB_BACKUP_KEY_FILE: password('') });
+    expect(empty.code).toBe(1);
+    expect(empty.err).toContain('is empty');
+    expect(existsSync(argsFile)).toBe(false);
   });
 });

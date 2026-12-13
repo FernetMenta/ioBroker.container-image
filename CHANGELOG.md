@@ -10,6 +10,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
     ## [WORK IN PROGRESS]
 -->
 
+## [WORK IN PROGRESS]
+### Added
+- Backups encrypted with a public key (`iobroker backup keygen`) can be restored
+  through the `restore/` folder. The private key comes from a file named by the
+  new `IOB_BACKUP_KEY_FILE` (use a Podman or Kubernetes secret). It takes
+  precedence over `IOB_BACKUP_PASSWORD_FILE` when both are set. See
+  `docs/restore-backup.md`.
 ## [8.0.0.1] 10.12.2026
 
 ### Added

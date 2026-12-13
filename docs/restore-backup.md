@@ -119,11 +119,29 @@ image passes it to `iobroker restore --password-file`; the password is never put
 in an environment variable, on a command line or in the log. A trailing line
 break in the file is ignored.
 
-If the backup is encrypted and the variable is unset, or the file is missing,
+There are two ways a backup is encrypted, and each has its own variable:
+
+| Backup encrypted with | Variable | Content of the file |
+| --- | --- | --- |
+| a password (`--encrypt`, `--password`) | `IOB_BACKUP_PASSWORD_FILE` | the password |
+| a public key (`iobroker backup keygen`) | `IOB_BACKUP_KEY_FILE` | the **private** key (PEM) shown once by `keygen` |
+
+The image passes them to `iobroker restore` as `--password-file` and
+`--key-file`. The secret itself is never put in an environment variable, on a
+command line or in the log. A trailing line break in the file is ignored. If
+both variables are set, the private key takes precedence and the password file
+is ignored (a log line says so). If the backup was encrypted with a password
+only, do not set `IOB_BACKUP_KEY_FILE`: the restore then fails because the
+backup is not encrypted for that key.
+
+If the backup is encrypted and neither variable is set, or the file is missing,
 unreadable or empty, the container refuses to start and leaves `restore/` in
 place. The file must be readable by the container user (see Ownership above).
-Backups encrypted with a public key (`iobroker backup keygen`) are not supported
-by this variable.
+
+The examples below use the password. For a private key, create the secret from
+the key file instead (`podman secret create iob_backup_key ./backup-private.pem`,
+or `stringData: key: |` followed by the PEM in a Kubernetes `Secret`) and set
+`IOB_BACKUP_KEY_FILE` to the mounted file.
 
 **Podman**
 ```bash
@@ -178,7 +196,7 @@ stringData:
 > ```
 
 In the pod YAML, mount the Secret and point the variable at the file. The key
-`password` becomes the file `password` inside the mount directory:
+`password` becomes the file `password` inside the mount directory (use a key such as `key` and `IOB_BACKUP_KEY_FILE=/run/secrets/backup/key` for a private key):
 
 ```yaml
 # iobroker-kube.yaml (excerpt)
@@ -211,7 +229,7 @@ readable for uid 1000. If the container runs as uid 0 (rootless Podman with
 `--user 0:0`, see above) it is readable either way. `securityContext.fsGroup` is
 not supported by `podman kube play`; use `runAsGroup` and `defaultMode` instead.
 
-The password is only needed for the restore. After a successful restore, remove
+The password or key is only needed for the restore. After a successful restore, remove
 the secret (its `Yaml=` line and file, or its document in the single file), the
 volume and the variable from the pod YAML, and restart the unit.
 

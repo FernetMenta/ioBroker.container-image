@@ -66,11 +66,15 @@
 #                     Secret volume). Required only when the backup is encrypted;
 #                     it is handed to the CLI as `--password-file`, so the password
 #                     itself never enters an environment variable or the log.
+#   IOB_BACKUP_KEY_FILE  path to a file holding the PRIVATE key (X25519 PEM from
+#                     `iobroker backup keygen`) of a backup that was encrypted with
+#                     a public key. Handed to the CLI as `--key-file`. Takes
+#                     precedence over IOB_BACKUP_PASSWORD_FILE when both are set.
 #
 # Exit codes:
 #   0  nothing to restore, or a restore completed successfully
 #   1  ambiguous restore folder (more than one backup file), the restore command
-#      failed, an encrypted backup without a usable IOB_BACKUP_PASSWORD_FILE, or a required precondition (readable folder, usable CLI) was not met
+#      failed, an encrypted backup without a usable IOB_BACKUP_KEY_FILE / IOB_BACKUP_PASSWORD_FILE, or a required precondition (readable folder, usable CLI) was not met
 set -euo pipefail
 
 IOB_ROOT="${IOB_ROOT:-/opt/iobroker}"
@@ -81,6 +85,7 @@ IOB_RESTORE_LOG="${IOB_RESTORE_LOG:-${IOB_LOG_DIR}/restore.log}"
 IOB_CLI="${IOB_CLI:-${IOB_ROOT}/iobroker}"
 IOB_RESTORE_DRY_RUN="${IOB_RESTORE_DRY_RUN:-false}"
 IOB_BACKUP_PASSWORD_FILE="${IOB_BACKUP_PASSWORD_FILE:-}"
+IOB_BACKUP_KEY_FILE="${IOB_BACKUP_KEY_FILE:-}"
 
 # --- Logging -----------------------------------------------------------------
 # Every line goes to the container's stderr (visible via `docker logs`) AND, when
@@ -198,26 +203,41 @@ if [[ ! -x "${IOB_CLI}" ]]; then
   IOB_CLI="$(command -v iobroker)"
 fi
 
-# Restore arguments. An encrypted backup (`*.enc`) needs its password; it comes
-# from the file named by IOB_BACKUP_PASSWORD_FILE (a container secret) and is
-# passed as `--password-file`, so the password is never put on the command line,
-# in the environment or in the log. Fail fast here: without a password the CLI
-# would try to prompt, which cannot work on a headless start.
+# Restore arguments. An encrypted backup (`*.enc`) needs its secret: the private
+# key (IOB_BACKUP_KEY_FILE, for a backup encrypted with a public key) or the
+# password (IOB_BACKUP_PASSWORD_FILE). The key wins when both are set. Both are
+# container secrets passed as `--key-file` / `--password-file`, so the secret is
+# never put on the command line, in the environment or in the log. Fail fast
+# here: without a secret the CLI would try to prompt, which cannot work on a
+# headless start.
+# require_secret_file VAR_NAME PATH: die unless PATH is a readable, non-empty file.
+require_secret_file() {
+  local name="$1" path="$2"
+  if [[ ! -f "${path}" || ! -r "${path}" ]]; then
+    die "${name}=${path} is not a readable file (the container user must be able to read the secret)"
+  fi
+  if [[ ! -s "${path}" ]]; then
+    die "${name}=${path} is empty"
+  fi
+}
 restore_args=(restore "${BACKUP_FILE}" --yes)
 if [[ "${BACKUP_FILE}" == *.enc ]]; then
-  if [[ -z "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
-    die "${BACKUP_FILE##*/} is an encrypted backup but IOB_BACKUP_PASSWORD_FILE is not set; mount the password as a secret file and set IOB_BACKUP_PASSWORD_FILE to its path"
+  if [[ -n "${IOB_BACKUP_KEY_FILE}" ]]; then
+    require_secret_file IOB_BACKUP_KEY_FILE "${IOB_BACKUP_KEY_FILE}"
+    restore_args+=(--key-file "${IOB_BACKUP_KEY_FILE}")
+    log "backup is encrypted; using the private key from ${IOB_BACKUP_KEY_FILE}"
+    if [[ -n "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
+      log "note: IOB_BACKUP_PASSWORD_FILE is also set; the private key takes precedence and the password file is ignored"
+    fi
+  elif [[ -n "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
+    require_secret_file IOB_BACKUP_PASSWORD_FILE "${IOB_BACKUP_PASSWORD_FILE}"
+    restore_args+=(--password-file "${IOB_BACKUP_PASSWORD_FILE}")
+    log "backup is encrypted; using the password from ${IOB_BACKUP_PASSWORD_FILE}"
+  else
+    die "${BACKUP_FILE##*/} is an encrypted backup but neither IOB_BACKUP_KEY_FILE (backup encrypted with a public key) nor IOB_BACKUP_PASSWORD_FILE (backup encrypted with a password) is set; mount the secret as a file and set the variable to its path"
   fi
-  if [[ ! -f "${IOB_BACKUP_PASSWORD_FILE}" || ! -r "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
-    die "IOB_BACKUP_PASSWORD_FILE=${IOB_BACKUP_PASSWORD_FILE} is not a readable file (the container user must be able to read the secret)"
-  fi
-  if [[ ! -s "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
-    die "IOB_BACKUP_PASSWORD_FILE=${IOB_BACKUP_PASSWORD_FILE} is empty"
-  fi
-  restore_args+=(--password-file "${IOB_BACKUP_PASSWORD_FILE}")
-  log "backup is encrypted; using the password from ${IOB_BACKUP_PASSWORD_FILE}"
-elif [[ -n "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
-  log "note: IOB_BACKUP_PASSWORD_FILE is set but the backup is not encrypted; ignoring it"
+elif [[ -n "${IOB_BACKUP_KEY_FILE}" || -n "${IOB_BACKUP_PASSWORD_FILE}" ]]; then
+  log "note: IOB_BACKUP_KEY_FILE / IOB_BACKUP_PASSWORD_FILE is set but the backup is not encrypted; ignoring it"
 fi
 if [[ "${IOB_RESTORE_DRY_RUN}" == "true" ]]; then
   log "[dry-run] (cd ${IOB_ROOT} && ${IOB_CLI} ${restore_args[*]})"
